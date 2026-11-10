@@ -25,8 +25,9 @@ import requests
 from cachetools import TTLCache, cached
 
 from services.panel_tokens import refresh_panel_access_token_for_request
+from services.ssrf import SafeSession, validate_panel_url
 
-SESSION = requests.Session()
+SESSION = SafeSession()
 ALLOWED_SCHEMES = ("vless://", "vmess://", "trojan://", "ss://", "hysteria://", "hy2://")
 
 FETCH_CACHE_TTL = int(os.getenv("FETCH_CACHE_TTL", "300"))
@@ -60,6 +61,7 @@ def get_headers(token: str) -> Dict[str, str]:
 
 
 def _build_api_url(panel_url: str, *segments: object) -> str:
+    validate_panel_url(panel_url)
     cleaned_segments: List[str] = []
     for seg in segments:
         if seg is None:

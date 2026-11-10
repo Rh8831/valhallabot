@@ -15,7 +15,8 @@ from urllib.parse import urljoin
 from datetime import datetime, timezone
 
 import requests
-SESSION = requests.Session()
+from services.ssrf import SafeSession, validate_panel_url
+SESSION = SafeSession()
 import os
 from cachetools import TTLCache, cached
 from threading import RLock
@@ -34,6 +35,7 @@ def get_headers(token: str) -> Dict[str, str]:
 
 
 def _request_with_reauth(method: str, panel_url: str, token: str, path: str, **kwargs):
+    validate_panel_url(panel_url)
     url = urljoin(panel_url.rstrip('/') + '/', path)
     extra_headers = kwargs.pop("headers", {}) or {}
     response = SESSION.request(method, url, headers={**get_headers(token), **extra_headers}, **kwargs)

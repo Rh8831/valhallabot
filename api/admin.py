@@ -2,13 +2,15 @@ from datetime import datetime
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
 
 from services import (
     TokenEncryptionError as PanelTokenEncryptionError,
     encrypt_panel_password,
     with_mysql_cursor,
     delete_agent_with_users,
+    SSRFError,
+    validate_panel_url,
 )
 from services import get_admin_token as service_get_admin_token
 from services import rotate_admin_token as service_rotate_admin_token
@@ -58,6 +60,24 @@ class PanelCreate(PanelBase):
     admin_password: str | None = Field(
         None, description="Admin password used to refresh expiring tokens"
     )
+
+    @field_validator("panel_url")
+    @classmethod
+    def validate_panel_url_field(cls, v: str) -> str:
+        try:
+            return validate_panel_url(v)
+        except SSRFError as exc:
+            raise ValueError(str(exc)) from exc
+
+    @field_validator("sub_url")
+    @classmethod
+    def validate_sub_url_field(cls, v: str | None) -> str | None:
+        if v:
+            try:
+                return validate_panel_url(v)
+            except SSRFError as exc:
+                raise ValueError(str(exc)) from exc
+        return v
     model_config = ConfigDict(json_schema_extra={
         "example": {
             "panel_url": "https://panel.example.com",
@@ -84,6 +104,26 @@ class PanelUpdate(BaseModel):
     sub_url: str | None = None
     model_config = ConfigDict(json_schema_extra={"example": {"name": "Updated Panel"}})
 
+    @field_validator("panel_url")
+    @classmethod
+    def validate_update_panel_url(cls, v: str | None) -> str | None:
+        if v is not None:
+            try:
+                return validate_panel_url(v)
+            except SSRFError as exc:
+                raise ValueError(str(exc)) from exc
+        return v
+
+    @field_validator("sub_url")
+    @classmethod
+    def validate_update_sub_url(cls, v: str | None) -> str | None:
+        if v:
+            try:
+                return validate_panel_url(v)
+            except SSRFError as exc:
+                raise ValueError(str(exc)) from exc
+        return v
+
 
 class PanelOut(PanelBase):
     id: int
@@ -108,6 +148,12 @@ def list_panels():
 
 @router.post("/panels", response_model=PanelOut, summary="Create a panel")
 def create_panel(data: PanelCreate):
+    try:
+        data.panel_url = validate_panel_url(data.panel_url)
+        if data.sub_url:
+            data.sub_url = validate_panel_url(data.sub_url)
+    except SSRFError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     encrypted_password = None
     if data.admin_password:
         try:
@@ -161,6 +207,13 @@ def get_panel(panel_id: int):
 
 @router.put("/panels/{panel_id}", response_model=PanelOut, summary="Update a panel")
 def update_panel(panel_id: int, data: PanelUpdate):
+    try:
+        if data.panel_url is not None:
+            data.panel_url = validate_panel_url(data.panel_url)
+        if data.sub_url is not None and data.sub_url:
+            data.sub_url = validate_panel_url(data.sub_url)
+    except SSRFError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     fields = data.model_dump(exclude_unset=True)
     admin_password = fields.pop("admin_password", None)
     if admin_password is not None:

@@ -15,8 +15,9 @@ from threading import RLock
 import requests
 from cachetools import TTLCache, cached
 from services.panel_tokens import refresh_panel_access_token_for_request
+from services.ssrf import SafeSession, validate_panel_url
 
-SESSION = requests.Session()
+SESSION = SafeSession()
 ALLOWED_SCHEMES = ("vless://", "vmess://", "trojan://", "ss://")
 
 FETCH_CACHE_TTL = int(os.getenv("FETCH_CACHE_TTL", "300"))
@@ -33,6 +34,7 @@ def get_headers(token: str) -> Dict[str, str]:
 
 def _request_with_reauth(method: str, panel_url: str, token: str, path: str, **kwargs):
     """Make an API request with automatic re-authentication on 401/403."""
+    validate_panel_url(panel_url)
     url = urljoin(panel_url.rstrip('/') + '/', path)
     extra_headers = kwargs.pop("headers", {}) or {}
     response = SESSION.request(method, url, headers={**get_headers(token), **extra_headers}, **kwargs)

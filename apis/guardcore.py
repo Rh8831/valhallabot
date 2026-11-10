@@ -17,7 +17,9 @@ from threading import RLock
 import requests
 from cachetools import TTLCache, cached
 
-SESSION = requests.Session()
+from services.ssrf import SafeSession, validate_panel_url
+
+SESSION = SafeSession()
 ALLOWED_SCHEMES = ("vless://", "vmess://", "trojan://", "ss://")
 
 FETCH_CACHE_TTL = int(os.getenv("FETCH_CACHE_TTL", "300"))
@@ -56,6 +58,7 @@ def get_headers(token: str) -> Dict[str, str]:
 
 def _build_api_url(panel_url: str, *segments: object) -> str:
     """Return a fully-qualified Guardcore API URL for *segments*."""
+    validate_panel_url(panel_url)
 
     cleaned_segments: List[str] = []
     for seg in segments:

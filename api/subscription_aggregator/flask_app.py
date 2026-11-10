@@ -20,7 +20,8 @@ from urllib.parse import urljoin, unquote, quote
 
 import base64
 import requests
-SESSION = requests.Session()
+from services.ssrf import SafeSession, validate_panel_url
+SESSION = SafeSession()
 from cachetools import TTLCache, cached
 from threading import RLock
 from flask import Flask, Response, abort, request, render_template_string
@@ -236,6 +237,7 @@ def send_owner_limit_notification(owner_id: int, message: str):
 
 def disable_remote(panel_type, panel_url, token, remote_username, sanaei_api_version=None):
     try:
+        validate_panel_url(panel_url)
         if panel_type == "sanaei":
             api = get_sanaei_api(sanaei_api_version)
             remotes = remote_names_for_sanaei(remote_username, sanaei_api_version)
@@ -279,6 +281,7 @@ def _username_candidates(remote_username: str):
 def fetch_user(panel_url: str, token: str, remote_username: str, panel_type: str = ""):
     panel_type = (panel_type or "").lower()
     try:
+        validate_panel_url(panel_url)
         if panel_type == "guardcore":
             user, err = guardcore.get_user(panel_url, token, remote_username)
             if err:
@@ -323,6 +326,7 @@ def fetch_links_from_panel(
     errors = []
     panel_type = (panel_type or "").lower()
     try:
+        validate_panel_url(panel_url)
         if panel_type == "guardcore":
             links = guardcore.fetch_links_from_panel(panel_url, remote_username, key)
             if links:

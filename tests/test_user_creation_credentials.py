@@ -323,3 +323,30 @@ class TestUserCreationAndSubscriptionLinks(unittest.TestCase):
             self.assertNotIn((owner_id, username), self.local_users)
             self.assertEqual(len(self.local_user_keys), 0)
             self.assertNotIn((owner_id, username), self.app_users)
+
+    def test_clone_proxy_settings_regenerates_secrets_and_strips_wireguard(self):
+        """Template proxy cloning must regenerate auth/passwords/UUIDs and omit wireguard."""
+        template_proxies = {
+            "vmess": {"id": "11111111-1111-1111-1111-111111111111"},
+            "vless": {"id": "22222222-2222-2222-2222-222222222222"},
+            "trojan": {"password": "old-trojan-password"},
+            "shadowsocks": {"password": "old-shadowsocks-password", "method": "aes-256-gcm"},
+            "hysteria": {"auth": "old-hysteria-auth"},
+            "masque": {"password": "old-masque-password"},
+            "wireguard": {
+                "private_key": "tmpl-priv",
+                "public_key": "tmpl-pub",
+                "peer_ips": ["10.0.0.2/32"],
+            },
+        }
+        cloned = bot.clone_proxy_settings(template_proxies)
+
+        self.assertNotIn("wireguard", cloned)
+        self.assertNotEqual(cloned["vmess"]["id"], template_proxies["vmess"]["id"])
+        self.assertNotEqual(cloned["vless"]["id"], template_proxies["vless"]["id"])
+        self.assertNotEqual(cloned["trojan"]["password"], template_proxies["trojan"]["password"])
+        self.assertNotEqual(cloned["shadowsocks"]["password"], template_proxies["shadowsocks"]["password"])
+        self.assertEqual(cloned["shadowsocks"]["method"], "aes-256-gcm")
+        self.assertGreaterEqual(len(cloned["shadowsocks"]["password"]), 22)
+        self.assertNotEqual(cloned["hysteria"]["auth"], template_proxies["hysteria"]["auth"])
+        self.assertNotEqual(cloned["masque"]["password"], template_proxies["masque"]["password"])

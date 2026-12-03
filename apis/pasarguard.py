@@ -86,6 +86,27 @@ def _normalise_proxy_settings(candidate: object) -> Dict[str, Any]:
     return normalised
 
 
+def _sanitize_proxy_settings_for_write(candidate: object) -> Dict[str, Any]:
+    """Return proxy_settings safe for Pasarguard UserCreate/UserModify requests.
+
+    Pasarguard enforces unique WireGuard ``public_key`` and ``peer_ips`` per
+    user and generates fresh WireGuard credentials automatically when
+    ``wireguard`` is omitted.
+    """
+
+    normalised = _normalise_proxy_settings(candidate)
+    sanitized: Dict[str, Any] = {}
+    for proto, settings in normalised.items():
+        if proto.strip().lower() == "wireguard":
+            continue
+        if isinstance(settings, Mapping) and any(
+            k in settings for k in ("public_key", "private_key", "peer_ips")
+        ):
+            continue
+        sanitized[proto] = settings
+    return sanitized
+
+
 def _prepare_user_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
     """Translate the bot payload to Pasarguard's UserCreate/UserModify schema."""
 
@@ -96,10 +117,10 @@ def _prepare_user_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
     for key, value in payload.items():
         if value is None:
             continue
-        if key == "proxies":
-            body["proxy_settings"] = _normalise_proxy_settings(value)
-        elif key == "proxy_settings":
-            body["proxy_settings"] = _normalise_proxy_settings(value)
+        if key in ("proxies", "proxy_settings"):
+            sanitized = _sanitize_proxy_settings_for_write(value)
+            if sanitized:
+                body["proxy_settings"] = sanitized
         elif key == "inbounds":
             # Pasarguard does not expose inbounds on the user schema; they map to
             # node-side configuration.  Ignore them for API requests.

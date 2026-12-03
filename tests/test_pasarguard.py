@@ -19,16 +19,28 @@ def _load_pasarguard():
         refresh_panel_access_token_for_request=lambda *args, **kwargs: None,
     )
     services_stub = types.ModuleType("services")
+    services_stub.__path__ = []
     services_stub.panel_tokens = panel_tokens_stub
+    ssrf_stub = types.ModuleType("services.ssrf")
+    ssrf_stub.SafeSession = lambda: Mock()
+    ssrf_stub.validate_panel_url = lambda url: url
+    services_stub.ssrf = ssrf_stub
 
     originals = {
         name: sys.modules.get(name)
-        for name in ("requests", "cachetools", "services", "services.panel_tokens")
+        for name in (
+            "requests",
+            "cachetools",
+            "services",
+            "services.panel_tokens",
+            "services.ssrf",
+        )
     }
     sys.modules["requests"] = requests_stub
     sys.modules["cachetools"] = cachetools_stub
     sys.modules["services"] = services_stub
     sys.modules["services.panel_tokens"] = panel_tokens_stub
+    sys.modules["services.ssrf"] = ssrf_stub
     try:
         spec = importlib.util.spec_from_file_location(
             "pasarguard_under_test", Path(__file__).resolve().parents[1] / "apis" / "pasarguard.py"
@@ -146,3 +158,101 @@ class PasarguardParsePlainLinksTests(unittest.TestCase):
         links = pasarguard._parse_plain_links(self._mock_response(encoded))
         # The base64 string itself does not start with vless://, so no links
         self.assertEqual(links, [])
+
+
+class PasarguardCreateUserTests(unittest.TestCase):
+    """Tests for Pasarguard UserCreate payload sanitization and token login."""
+
+    def test_create_user_strips_wireguard_and_inbounds_keeps_other_proxies(self):
+        resp = MagicMock()
+        resp.status_code = 201
+        resp.json.return_value = {
+            "id": 10,
+            "username": "newuser",
+            "status": "active",
+            "subscription_url": "/sub/newtoken",
+            "group_ids": [1, 2],
+            "proxy_settings": {
+                "vless": {"id": "new-vless-uuid"},
+                "wireguard": {
+                    "private_key": "fresh-priv",
+                    "public_key": "fresh-pub",
+                    "peer_ips": ["10.0.0.5/32"],
+                },
+            },
+        }
+        payload = {
+            "username": "newuser",
+            "expire": 1700000000,
+            "data_limit": 1073741824,
+            "data_limit_reset_strategy": "no_reset",
+            "note": "created_by_bot",
+            "group_ids": [1, 2],
+            "inbounds": {},
+            "proxies": {
+                "vless": {"id": "new-vless-uuid"},
+                "shadowsocks": {"password": "a" * 24, "method": "aes-256-gcm"},
+                "hysteria": {"auth": "new-hysteria-auth"},
+                "wireguard": {
+                    "private_key": "tmpl-priv",
+                    "public_key": "tmpl-pub",
+                    "peer_ips": ["10.0.0.2/32"],
+                },
+            },
+        }
+        with patch.object(pasarguard, "_request_with_reauth", return_value=resp) as mock_req:
+            obj, err = pasarguard.create_user("https://panel.example", "jwt-token", payload)
+            self.assertIsNone(err)
+            self.assertIsNotNone(obj)
+            self.assertTrue(obj["enabled"])
+            self.assertIn("wireguard", obj["proxies"])
+            sent_json = mock_req.call_args[1]["json"]
+            self.assertNotIn("inbounds", sent_json)
+            self.assertEqual(sent_json["group_ids"], [1, 2])
+            self.assertNotIn("wireguard", sent_json["proxy_settings"])
+            self.assertEqual(sent_json["proxy_settings"]["vless"], {"id": "new-vless-uuid"})
+            self.assertEqual(
+                sent_json["proxy_settings"]["shadowsocks"],
+                {"password": "a" * 24, "method": "aes-256-gcm"},
+            )
+            self.assertEqual(sent_json["proxy_settings"]["hysteria"], {"auth": "new-hysteria-auth"})
+
+    def test_create_user_omits_proxy_settings_when_only_wireguard_present(self):
+        resp = MagicMock()
+        resp.status_code = 201
+        resp.json.return_value = {
+            "id": 11,
+            "username": "wgonly",
+            "status": "active",
+            "subscription_url": "/sub/wgonly",
+        }
+        payload = {
+            "username": "wgonly",
+            "proxy_settings": {
+                "WireGuard": {
+                    "private_key": "tmpl-priv",
+                    "public_key": "tmpl-pub",
+                    "peer_ips": ["10.0.0.2/32"],
+                }
+            },
+        }
+        with patch.object(pasarguard, "_request_with_reauth", return_value=resp) as mock_req:
+            obj, err = pasarguard.create_user("https://panel.example", "jwt-token", payload)
+            self.assertIsNone(err)
+            self.assertIsNotNone(obj)
+            sent_json = mock_req.call_args[1]["json"]
+            self.assertNotIn("proxy_settings", sent_json)
+
+    def test_get_admin_token_uses_oauth2_password_grant(self):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {"access_token": "jwt-123", "token_type": "bearer"}
+        with patch.object(pasarguard.SESSION, "post", return_value=resp) as mock_post:
+            tok, err = pasarguard.get_admin_token("https://panel.example", "admin", "secret")
+            self.assertIsNone(err)
+            self.assertEqual(tok, "jwt-123")
+            self.assertEqual(mock_post.call_args[0][0], "https://panel.example/api/admin/token")
+            self.assertEqual(
+                mock_post.call_args[1]["data"],
+                {"username": "admin", "password": "secret", "grant_type": "password"},
+            )

@@ -306,12 +306,18 @@ def clone_proxy_settings(proxies: dict) -> dict:
     """Copy proxy settings and regenerate credentials.
 
     Ensures each created user receives unique identifiers instead of reusing
-    UUIDs or passwords from the template user.
+    UUIDs, passwords, or auth secrets from the template user. Protocol entries
+    with panel-allocated keys/IPs (such as WireGuard) are omitted so the panel
+    generates unique peer credentials automatically.
     """
     cleaned = {}
     for ptype, settings in (proxies or {}).items():
+        if str(ptype).strip().lower() == "wireguard":
+            continue
         if not isinstance(settings, dict):
             cleaned[ptype] = settings
+            continue
+        if any(k in settings for k in ("public_key", "private_key", "peer_ips")):
             continue
         s = settings.copy()
         if "id" in s:
@@ -322,6 +328,8 @@ def clone_proxy_settings(proxies: dict) -> dict:
             s["password"] = secrets.token_hex(12)
         if "pass" in s:
             s["pass"] = secrets.token_hex(12)
+        if "auth" in s:
+            s["auth"] = secrets.token_hex(12)
         cleaned[ptype] = s
     return cleaned
 

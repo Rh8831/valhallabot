@@ -1,88 +1,176 @@
-# Valhalla
+# ⚔️ ValhallaBot
+
+ValhallaBot is a self-hosted management stack for Marzneshin-, Marzban-, Rebecca-, Sanaei-,
+and Pasarguard-style panels. It combines a Telegram bot, a FastAPI/Flask web
+application, and background workers to give administrators and agents unified
+control over subscriptions, usage limits, and automated provisioning.
+
+## Key capabilities
+
+- **Telegram operations console** – Manage panels, agents, and local users
+  directly from Telegram. Admins can assign panels to agents, rotate API tokens,
+  and configure services, while agents create or update their own subscribers.
+- **Unified subscription aggregator** – Serves a single `/sub/<user>/<app_key>`
+  endpoint that merges configurations from all linked panels, enforces both
+  user- and agent-level quotas, and returns either plaintext links or a hosted
+  HTML portal depending on the request headers.
+- **REST API for automation** – FastAPI endpoints exposed under `/api/v1`
+  provide the same capabilities as the Telegram bot for integration with other
+  systems. Interactive docs are available at `/docs` once the stack is running.
+- **Usage synchronisation worker** – Continuously polls linked panels to keep
+  usage information in sync, apply disablement policies when quotas are
+  exceeded, and push changes back to the panels.
+- **Containerised deployment** – Docker/Podman images ship with Gunicorn,
+  Uvicorn, the Telegram bot, and the usage synchroniser so everything runs from
+  a single compose file backed by MySQL 8.0.
+
+## Architecture overview
+
+The default deployment (created by `setup.sh`) runs the following containers:
+
+| Service            | Description                                                                 |
+| ------------------ | --------------------------------------------------------------------------- |
+| `valhalla-app`     | FastAPI entry point that mounts the existing Flask subscription aggregator. |
+| `valhalla-bot`     | Telegram bot for administrators and agents.                                 |
+| `valhalla-usage`   | Background worker that synchronises usage with remote panels.               |
+| `valhalla-mysql`   | MySQL 8.0 database used by all services.                                    |
+
+Certificates are read from `/app/certs` when HTTPS is enabled, and persistent
+MySQL data is stored in the `valhalla-mysql-data` Docker volume.
 
 ## Installation
 
-1. Install [Docker](https://www.docker.com/) or [Podman](https://podman.io/):
+> All commands below require root or sudo privileges.
 
-   **Docker**
+### 1. Install Docker or Podman
 
-   ```sh
-   curl -fsSL https://get.docker.com | sh
-   ```
+Choose the container runtime that matches your environment.
 
-   **Podman**
-
-   ```sh
-   sudo apt-get -y install podman
-   sudo apt install podman-compose
-   ```
-
-2. Run the setup script:
-
-   ```sh
-   sudo bash -c "$(curl -sL https://raw.githubusercontent.com/RH8888/Valhallabot/refs/heads/main/setup.sh)"
-   ```
-
-   The script pulls pre-built container images and starts them without building,
-   so Podman works even when the source tree isn't present.
-
-## Building and Running with Containers
-
-### Docker
+#### Docker
 
 ```sh
-docker build -t valhalla .
-docker run --rm -p 5000:5000 valhalla
-docker compose up -d
+curl -fsSL https://get.docker.com | sh
 ```
 
-### Podman
+#### Podman (Ubuntu/Debian example)
 
 ```sh
-podman build -t valhalla .
-podman run --rm -p 5000:5000 valhalla
-podman compose up -d
+sudo apt-get -y install podman
+sudo apt install podman-compose
 ```
 
-**Podman prerequisites**
+### 2. Run the setup script
 
-- Rootless Podman cannot bind ports below 1024 by default. Run `sudo podman`
-  or set `net.ipv4.ip_unprivileged_port_start=0` to allow low ports.
-- Install `podman-compose` if `podman compose` is unavailable:
-  `sudo apt install podman-compose`.
-
-**Troubleshooting Podman**
-
-- Volume permissions: use `--userns keep-id` or ensure the host directory has
-  matching ownership.
-- SELinux denials: append `:Z` to volume mounts or disable labels with
-  `--security-opt label=disable`.
-
-## High-Concurrency Deployment
-
-To handle a large number of concurrent connections, the application can run
-Gunicorn with gevent workers. Set the `ASYNC_WORKERS` environment variable to
-enable this mode:
+The script creates `/app/.env`, downloads the `docker-compose.yml`, pulls the
+published images, and starts the stack. It will prompt for your Telegram bot
+credentials, admin user IDs, database passwords, and the public base URL used to
+serve subscription links. When you choose port `443` it can also request a
+Let’s Encrypt certificate automatically.
 
 ```sh
-ASYNC_WORKERS=100  # number of gevent workers
+sudo bash -c "$(curl -sL https://raw.githubusercontent.com/RH8888/Valhallabot/refs/heads/main/setup.sh)"
 ```
 
-When `ASYNC_WORKERS` is defined, `start.sh` adds `--worker-class gevent` and uses
-its value for the worker count. Ensure the `gevent` package is available in the
-runtime environment.
+### 3. Verify the deployment
 
-In Docker Compose, expose the variable to the app service:
+Depending on the runtime you selected, check the containers and follow the logs:
 
-```yaml
-environment:
-  ASYNC_WORKERS: ${ASYNC_WORKERS}
+```sh
+cd /app
+# Docker example
+sudo docker compose ps
+sudo docker compose logs -f
+
+# Podman example
+sudo podman compose ps
+sudo podman compose logs -f
 ```
 
-This allows the service to scale with higher concurrency when needed.
+The API becomes available at `http://<host>:<FLASK_PORT>/api/v1/health` once
+`valhalla-app` is healthy. The Telegram bot connects automatically using the
+`BOT_TOKEN` you supplied during setup.
 
-## Subscription Fetch Caching
+### Upgrades and maintenance
 
-Remote panel queries for users and subscription links are cached in-memory to
-reduce load. The cache lifetime defaults to 300 seconds and can be adjusted via
-the `FETCH_CACHE_TTL` environment variable.
+To fetch the latest images after an update, run the following from `/app` using
+the runtime you selected during setup:
+
+```sh
+sudo docker compose pull
+sudo docker compose up -d
+```
+
+For Podman replace `docker compose` with `podman compose`. The `.env` file keeps
+all of your answers so rerunning the setup script is not required for upgrades.
+
+## Configuration reference
+
+The `.env` file generated by the setup script accepts the same keys as
+[`.env.example`](./.env.example). Important entries include:
+
+| Variable               | Purpose                                                                 |
+| ---------------------- | ------------------------------------------------------------------------ |
+| `BOT_TOKEN`            | Telegram bot token issued by BotFather.                                 |
+| `ADMIN_IDS`            | Comma-separated Telegram user IDs with administrator access.            |
+| `PUBLIC_BASE_URL`      | Public URL used when generating subscription links for users.           |
+| `MYSQL_HOST/PORT`      | Database location (defaults to the MySQL container).                    |
+| `MYSQL_USER/PASSWORD`  | Application database credentials.                                       |
+| `MYSQL_DATABASE`       | Database name (default `valhalla`).                                     |
+| `MYSQL_ROOT_PASSWORD`  | Root password for the MySQL container.                                  |
+| `AGENT_TOKEN_ENCRYPTION_KEY` | Base64-encoded 32-byte Fernet key used to encrypt agent and admin API tokens. |
+| `AGENT_TOKEN_ENCRYPTION_OLD_KEYS` | Optional comma-separated Fernet keys used only as decrypt fallbacks during key rotation. |
+| `FLASK_HOST/FLASK_PORT`| Bind address and port for the FastAPI/Flask application.                |
+| `WORKERS`              | Number of Gunicorn worker processes that serve the API.                 |
+| `USAGE_SYNC_INTERVAL`  | Interval (seconds) between usage polls performed by the worker.         |
+| `FETCH_MAX_WORKERS`    | Maximum parallel requests when fetching subscriptions.                  |
+
+Additional knobs such as `SSL_CERT_PATH`, `SSL_KEY_PATH`, or `USER_LIMIT_REACHED_MESSAGE`
+can be added manually to customise behaviour.
+
+## Using ValhallaBot
+
+- **Telegram bot** – Message your bot to open the inline menus. Admins can add
+  panels (Marzneshin, Marzban, Rebecca, Sanaei, Pasarguard), create agents, assign services, rotate
+  API tokens, and remove panels. Agents can provision local users, change
+  quotas, renew subscriptions, and retrieve their unified subscription links.
+- **Subscription portal** – Each user receives a link of the form
+  `https://<PUBLIC_BASE_URL>/sub/<username>/<app_key>/links`. Requests with
+  `Accept: text/plain` return a plain list of configs. Requests from browsers
+  (or with `Accept: text/html`) render the responsive Persian-language portal in
+  `templates/index.html`.
+- **REST API** – Authenticate using a bearer token retrieved from the bot or
+  database. Interactive documentation is available at `/docs` and the health
+  check lives at `/api/v1/health`. Examples of common endpoints are documented
+  in [`docs/api.md`](./docs/api.md).
+- **Usage synchronisation** – The `scripts.usage_sync` worker tallies usage from
+  every linked panel and updates local quotas. When a user or agent exceeds
+  their allowance, the worker and aggregator coordinate to disable remote
+  accounts automatically.
+
+### Token & Password Storage
+
+- **API tokens (hashed + encrypted)** – Agent and admin API tokens are stored as a SHA-256
+  hash for lookups plus an encrypted payload (using the
+  `AGENT_TOKEN_ENCRYPTION_KEY`) so the raw value can still be shown once via the
+  bot or REST API.
+- **Panel passwords (encrypted)** – Panel admin passwords (`panels.admin_password_encrypted`)
+  are encrypted using the same `AGENT_TOKEN_ENCRYPTION_KEY` before storing in the database.
+- **Legacy migration** – To migrate existing installations that stored plaintext passwords:
+  - Run the panel password migration script: `python -m scripts.migrate_panel_passwords` (with `PYTHONPATH=.` or from within the project virtualenv) to encrypt plaintext panel passwords.
+  - If your installation has legacy plaintext admin tokens, run the appropriate admin token migration script if applicable.
+- **Environment requirement** – Ensure `AGENT_TOKEN_ENCRYPTION_KEY` is defined
+  before rotating or viewing tokens/passwords; without it the bot and API will refuse to
+  decrypt stored values. During key rotations, put previous keys in
+  `AGENT_TOKEN_ENCRYPTION_OLD_KEYS` until old ciphertext has been re-encrypted.
+
+## Additional documentation
+
+- [`docs/deployment.md`](./docs/deployment.md) – Manual deployment notes,
+  including HTTPS configuration and tuning the MySQL connection pool.
+- [`docs/api.md`](./docs/api.md) – REST API authentication and example requests.
+
+## Contributing
+
+Issues and pull requests are welcome. Please ensure linting passes, include
+clear descriptions of the change, and keep new features behind configuration
+flags when possible.

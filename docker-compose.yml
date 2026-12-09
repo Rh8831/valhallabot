@@ -20,13 +20,14 @@ services:
 
   app:
     build: .
-    image: ${IMAGE:-ghcr.io/rh8888/valhallabot:v1.0.0}
+    image: ${IMAGE:-ghcr.io/rh8888/valhallabot:latest}
     container_name: valhalla-app
     restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
     environment:
+      ADMIN_IDS: ${ADMIN_IDS}
       MYSQL_HOST: ${MYSQL_HOST}
       MYSQL_PORT: ${MYSQL_PORT}
       MYSQL_USER: ${MYSQL_USER}
@@ -38,8 +39,9 @@ services:
       SSL_CERT_PATH: ${SSL_CERT_PATH}
       SSL_KEY_PATH: ${SSL_KEY_PATH}
       WORKERS: ${WORKERS}
-      # Set ASYNC_WORKERS to enable gevent worker class for higher concurrency
-      ASYNC_WORKERS: ${ASYNC_WORKERS}
+      AGENT_TOKEN_ENCRYPTION_KEY: ${AGENT_TOKEN_ENCRYPTION_KEY:-}
+      AGENT_TOKEN_ENCRYPTION_OLD_KEYS: ${AGENT_TOKEN_ENCRYPTION_OLD_KEYS:-}
+      WEB_SESSION_SECRET: ${WEB_SESSION_SECRET}
       SERVICE: app
     ports:
       - "${FLASK_PORT:-5000}:${FLASK_PORT:-5000}"
@@ -48,7 +50,7 @@ services:
 
   bot:
     build: .
-    image: ${IMAGE:-ghcr.io/rh8888/valhallabot:v1.0.0}
+    image: ${IMAGE:-ghcr.io/rh8888/valhallabot:latest}
     container_name: valhalla-bot
     restart: unless-stopped
     depends_on:
@@ -64,23 +66,47 @@ services:
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL}
       USAGE_SYNC_INTERVAL: ${USAGE_SYNC_INTERVAL}
+      AGENT_TOKEN_ENCRYPTION_KEY: ${AGENT_TOKEN_ENCRYPTION_KEY:-}
+      AGENT_TOKEN_ENCRYPTION_OLD_KEYS: ${AGENT_TOKEN_ENCRYPTION_OLD_KEYS:-}
       SERVICE: bot
+
+
+  certbot-renew:
+    image: docker.io/certbot/certbot:latest
+    container_name: valhalla-certbot-renew
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_started
+    environment:
+      SSL_DOMAIN: ${SSL_DOMAIN}
+      LETSENCRYPT_EMAIL: ${LETSENCRYPT_EMAIL:-}
+      CERTBOT_RENEW_INTERVAL_SECONDS: ${CERTBOT_RENEW_INTERVAL_SECONDS:-43200}
+    network_mode: host
+    volumes:
+      - ./certs:/etc/letsencrypt
+      - ./scripts/certbot-renew.sh:/usr/local/bin/certbot-renew.sh:ro
+    entrypoint: ["/usr/local/bin/certbot-renew.sh"]
 
   usage:
     build: .
-    image: ${IMAGE:-ghcr.io/rh8888/valhallabot:v1.0.0}
+    image: ${IMAGE:-ghcr.io/rh8888/valhallabot:latest}
     container_name: valhalla-usage
     restart: unless-stopped
     depends_on:
       mysql:
         condition: service_healthy
     environment:
+      ADMIN_IDS: ${ADMIN_IDS}
+      BOT_TOKEN: ${BOT_TOKEN}
       MYSQL_HOST: ${MYSQL_HOST}
       MYSQL_PORT: ${MYSQL_PORT}
       MYSQL_USER: ${MYSQL_USER}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       MYSQL_DATABASE: ${MYSQL_DATABASE}
       USAGE_SYNC_INTERVAL: ${USAGE_SYNC_INTERVAL}
+      AGENT_TOKEN_ENCRYPTION_KEY: ${AGENT_TOKEN_ENCRYPTION_KEY:-}
+      AGENT_TOKEN_ENCRYPTION_OLD_KEYS: ${AGENT_TOKEN_ENCRYPTION_OLD_KEYS:-}
       SERVICE: scripts.usage_sync
 
 volumes:

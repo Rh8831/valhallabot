@@ -32,6 +32,20 @@ get_kv () {
 gen_rand () { head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24; }
 gen_user () { echo "user_$(head -c 32 /dev/urandom | tr -dc 'a-z0-9' | head -c 10)"; }
 
+gen_fernet_key () {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - <<'PY'
+import base64
+import os
+
+print(base64.urlsafe_b64encode(os.urandom(32)).decode())
+PY
+  else
+    echo "python3 is required to generate a Fernet key automatically." >&2
+    return 1
+  fi
+}
+
 ask_required () {
   local var="$1"; local question="$2"
   local current val=""
@@ -190,6 +204,49 @@ ensure_podman_dns () {
   fi
 }
 
+ensure_agent_token_key () {
+  local current
+  current="$(get_kv AGENT_TOKEN_ENCRYPTION_KEY)"
+  if [ -n "$current" ]; then
+    return 0
+  fi
+  local key=""
+  if key="$(gen_fernet_key 2>/dev/null)" && [ -n "$key" ]; then
+    echo "Generated AGENT_TOKEN_ENCRYPTION_KEY."
+    set_kv "AGENT_TOKEN_ENCRYPTION_KEY" "$key"
+  else
+    echo "Unable to auto-generate AGENT_TOKEN_ENCRYPTION_KEY."
+    ask_required "AGENT_TOKEN_ENCRYPTION_KEY" "Provide a base64 Fernet key for agent token encryption"
+  fi
+}
+
+gen_web_session_secret () {
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - <<'PY'
+import secrets
+print(secrets.token_hex(32))
+PY
+  else
+    head -c 64 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 64
+  fi
+}
+
+ensure_web_session_secret () {
+  local current
+  current="$(get_kv WEB_SESSION_SECRET)"
+  if [ -n "$current" ]; then
+    return 0
+  fi
+  local secret=""
+  if secret="$(gen_web_session_secret 2>/dev/null)" && [ -n "$secret" ]; then
+    echo "Generated WEB_SESSION_SECRET."
+    set_kv "WEB_SESSION_SECRET" "$secret"
+  else
+    echo "Unable to auto-generate WEB_SESSION_SECRET."
+    ask_required "WEB_SESSION_SECRET" "Provide a shared secret for web session authentication"
+  fi
+}
+
 # ---------- preflight ----------
 RUNTIME="$(choose_runtime)"
 if ! have_cmd "$RUNTIME"; then
@@ -204,6 +261,8 @@ if ! have_cmd "$RUNTIME"; then
 fi
 
 # ---------- defaults ----------
+[ -n "$(get_kv AGENT_TOKEN_ENCRYPTION_KEY)" ] || ensure_agent_token_key
+[ -n "$(get_kv WEB_SESSION_SECRET)" ] || ensure_web_session_secret
 [ -n "$(get_kv MYSQL_HOST)" ] || set_kv "MYSQL_HOST" "mysql"
 [ -n "$(get_kv MYSQL_PORT)" ] || set_kv "MYSQL_PORT" "3306"
 [ -n "$(get_kv MYSQL_DATABASE)" ] || set_kv "MYSQL_DATABASE" "valhalla"
@@ -211,7 +270,8 @@ fi
 [ -n "$(get_kv FLASK_PORT)" ] || set_kv "FLASK_PORT" "5000"
 [ -n "$(get_kv WORKERS)" ] || set_kv "WORKERS" "$((2 * $(nproc 2>/dev/null || echo 1) + 1))"
 [ -n "$(get_kv USAGE_SYNC_INTERVAL)" ] || set_kv "USAGE_SYNC_INTERVAL" "60"
-[ -n "$(get_kv IMAGE)" ] || set_kv "IMAGE" "ghcr.io/rh8888/valhallabot:v1.0.0"
+[ -n "$(get_kv IMAGE)" ] || set_kv "IMAGE" "ghcr.io/rh8888/valhallabot:latest"
+[ -n "$(get_kv CERTBOT_RENEW_INTERVAL_SECONDS)" ] || set_kv "CERTBOT_RENEW_INTERVAL_SECONDS" "43200"
 
 # ---------- ask user ----------
 echo "---- Telegram ----"
@@ -224,14 +284,22 @@ ask_required "PUBLIC_BASE_URL" "What is your public base URL (e.g. https://examp
 ask_required "FLASK_PORT" "Which port should the app listen on"
 if [ "$(get_kv FLASK_PORT)" = "443" ]; then
   ask_required "SSL_DOMAIN" "What domain should be used for HTTPS"
+  printf "Let's Encrypt email (recommended, blank = no email): "
+  IFS= read -r le_email || true
+  set_kv "LETSENCRYPT_EMAIL" "$le_email"
+
   domain="$(get_kv SSL_DOMAIN)"
   echo "Obtaining SSL certificate for $domain ..."
   mkdir -p "$APP_DIR/certs"
-  # stop anything on :80 first (best effort)
-  (have_cmd systemctl && sudo systemctl stop nginx apache2 httpd 2>/dev/null) || true
+
+  certbot_email_flag="--register-unsafely-without-email"
+  if [ -n "$le_email" ]; then
+    certbot_email_flag="--email $le_email"
+  fi
+
   $RUNTIME run --rm -p 80:80 -v "$APP_DIR/certs:/etc/letsencrypt" \
     docker.io/certbot/certbot certonly --standalone --non-interactive \
-    --agree-tos --register-unsafely-without-email -d "$domain" || true
+    --agree-tos $certbot_email_flag -d "$domain"
   set_kv "SSL_CERT_PATH" "/app/certs/live/$domain/fullchain.pem"
   set_kv "SSL_KEY_PATH" "/app/certs/live/$domain/privkey.pem"
 fi

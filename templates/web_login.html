@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Valhalla Web Login</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    if (typeof tailwind !== 'undefined') {
+      tailwind.config = { darkMode: 'class' };
+    }
+  </script>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-white via-slate-100 to-slate-200 p-4 dark:from-slate-950 dark:via-slate-900 dark:to-black">
+  <main class="flex min-h-screen items-center justify-center">
+    <section class="w-full max-w-md rounded-2xl border border-slate-200/80 bg-white/90 p-6 shadow-2xl shadow-slate-900/10 backdrop-blur dark:border-slate-700 dark:bg-slate-900/80 dark:shadow-black/30">
+      <div class="mb-4 rounded-full bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-800 dark:bg-slate-700 dark:text-slate-100 w-fit">Valhalla Admin Login</div>
+      <h1 class="text-3xl font-bold text-slate-900 dark:text-white">Welcome back</h1>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Sign in to manage users and quotas.</p>
+
+      <form id="login-form" class="mt-6 space-y-4">
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-200">
+          Username
+          <input id="username" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-400/30 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-200 dark:focus:ring-slate-500/30" autocomplete="username" required />
+        </label>
+        <label class="block text-sm font-medium text-slate-700 dark:text-slate-200">
+          Password
+          <input id="password" class="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-400/30 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:focus:border-slate-200 dark:focus:ring-slate-500/30" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="error" class="hidden text-sm font-medium text-rose-500"></p>
+        <button id="submit" type="submit" class="w-full rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-black disabled:cursor-not-allowed disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white">Sign in</button>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    const form = document.getElementById('login-form');
+    const usernameInput = document.getElementById('username');
+    const passwordInput = document.getElementById('password');
+    const errorNode = document.getElementById('error');
+    const submitButton = document.getElementById('submit');
+
+    function setError(message) {
+      if (!message) {
+        errorNode.textContent = '';
+        errorNode.classList.add('hidden');
+        return;
+      }
+      errorNode.textContent = message;
+      errorNode.classList.remove('hidden');
+    }
+
+    async function redirectIfLoggedIn() {
+      try {
+        const res = await fetch('/api/v1/web/me', { credentials: 'same-origin' });
+        if (res.ok) window.location.replace('/web/users');
+      } catch (_) {
+        // Ignore connectivity checks and allow manual sign in.
+      }
+    }
+
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setError('');
+      submitButton.disabled = true;
+      submitButton.textContent = 'Signing in…';
+
+      try {
+        const res = await fetch('/api/v1/web/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({
+            username: usernameInput.value,
+            password: passwordInput.value,
+          }),
+        });
+
+        if (res.ok) {
+          window.location.replace('/web/users');
+          return;
+        }
+
+        setError(res.status === 429 ? 'Too many attempts. Please try again later.' : 'Invalid credentials.');
+      } catch (_) {
+        setError('Unable to login right now.');
+      } finally {
+        submitButton.disabled = false;
+        submitButton.textContent = 'Sign in';
+      }
+    });
+
+    void redirectIfLoggedIn();
+  </script>
+</body>
+</html>

@@ -333,6 +333,12 @@ class TestUserCreationAndSubscriptionLinks(unittest.TestCase):
             "shadowsocks": {"password": "old-shadowsocks-password", "method": "aes-256-gcm"},
             "hysteria": {"auth": "old-hysteria-auth"},
             "masque": {"password": "old-masque-password"},
+            "mtproto": {
+                "secret": "0123456789abcdef0123456789abcdef",
+                "user_ad_tag": "tag1",
+                "max_tcp_conns": 5,
+                "max_unique_ips": 2,
+            },
             "wireguard": {
                 "private_key": "tmpl-priv",
                 "public_key": "tmpl-pub",
@@ -350,3 +356,8 @@ class TestUserCreationAndSubscriptionLinks(unittest.TestCase):
         self.assertGreaterEqual(len(cloned["shadowsocks"]["password"]), 22)
         self.assertNotEqual(cloned["hysteria"]["auth"], template_proxies["hysteria"]["auth"])
         self.assertNotEqual(cloned["masque"]["password"], template_proxies["masque"]["password"])
+        self.assertNotEqual(cloned["mtproto"]["secret"], template_proxies["mtproto"]["secret"])
+        self.assertEqual(len(cloned["mtproto"]["secret"]), 32)
+        self.assertEqual(cloned["mtproto"]["user_ad_tag"], "tag1")
+        self.assertEqual(cloned["mtproto"]["max_tcp_conns"], 5)
+        self.assertEqual(cloned["mtproto"]["max_unique_ips"], 2)

@@ -330,6 +330,8 @@ def clone_proxy_settings(proxies: dict) -> dict:
             s["pass"] = secrets.token_hex(12)
         if "auth" in s:
             s["auth"] = secrets.token_hex(12)
+        if "secret" in s:
+            s["secret"] = secrets.token_hex(16)
         cleaned[ptype] = s
     return cleaned
 

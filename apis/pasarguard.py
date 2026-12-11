@@ -156,6 +156,25 @@ def fetch_user_services(
     return [], None
 
 
+def _drop_conflicting_proxy_protocol(body: Dict[str, Any], error_text: str) -> bool:
+    """Remove a conflicting protocol (or proxy_settings) after a 400 uniqueness error."""
+
+    proxy_settings = body.get("proxy_settings")
+    if not isinstance(proxy_settings, dict) or not proxy_settings:
+        return False
+    lower_err = (error_text or "").lower()
+    if "already assigned" not in lower_err:
+        return False
+    for proto in list(proxy_settings.keys()):
+        if proto.lower() in lower_err:
+            proxy_settings.pop(proto, None)
+            if not proxy_settings:
+                body.pop("proxy_settings", None)
+            return True
+    body.pop("proxy_settings", None)
+    return True
+
+
 def create_user(panel_url: str, token: str, payload: Dict) -> Tuple[Optional[Dict], Optional[str]]:
     """Create a user on the remote panel."""
     try:
@@ -166,6 +185,13 @@ def create_user(panel_url: str, token: str, payload: Dict) -> Tuple[Optional[Dic
             headers={"Content-Type": "application/json"},
             timeout=20,
         )
+        if r.status_code == 400 and _drop_conflicting_proxy_protocol(body, r.text):
+            r = _request_with_reauth(
+                "POST", panel_url, token, "api/user",
+                json=body,
+                headers={"Content-Type": "application/json"},
+                timeout=20,
+            )
         if r.status_code in (200, 201):
             data = r.json()
             if isinstance(data, dict):

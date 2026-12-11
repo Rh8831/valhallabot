@@ -256,3 +256,44 @@ class PasarguardCreateUserTests(unittest.TestCase):
                 mock_post.call_args[1]["data"],
                 {"username": "admin", "password": "secret", "grant_type": "password"},
             )
+
+    def test_create_user_retries_without_conflicting_protocol_on_400(self):
+        conflict_resp = MagicMock()
+        conflict_resp.status_code = 400
+        conflict_resp.text = '{"detail":"mtproto secret is already assigned to another user"}'
+
+        ok_resp = MagicMock()
+        ok_resp.status_code = 201
+        ok_resp.json.return_value = {
+            "id": 12,
+            "username": "retryuser",
+            "status": "active",
+            "subscription_url": "/sub/retryuser",
+            "proxy_settings": {
+                "vless": {"id": "vless-uuid"},
+                "mtproto": {"secret": "f" * 32},
+            },
+        }
+
+        payload = {
+            "username": "retryuser",
+            "proxies": {
+                "vless": {"id": "vless-uuid"},
+                "mtproto": {"secret": "a" * 32, "user_ad_tag": ""},
+            },
+        }
+        sent_bodies = []
+
+        def _capture_post(*args, **kwargs):
+            import copy
+            sent_bodies.append(copy.deepcopy(kwargs["json"]))
+            return conflict_resp if len(sent_bodies) == 1 else ok_resp
+
+        with patch.object(pasarguard, "_request_with_reauth", side_effect=_capture_post):
+            obj, err = pasarguard.create_user("https://panel.example", "jwt-token", payload)
+            self.assertIsNone(err)
+            self.assertIsNotNone(obj)
+            self.assertEqual(len(sent_bodies), 2)
+            self.assertIn("mtproto", sent_bodies[0]["proxy_settings"])
+            self.assertNotIn("mtproto", sent_bodies[1]["proxy_settings"])
+            self.assertEqual(sent_bodies[1]["proxy_settings"]["vless"], {"id": "vless-uuid"})
